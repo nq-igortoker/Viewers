@@ -34,8 +34,10 @@ import {
   isMobileDevice,
   shouldUseAppChannel,
   canDictate,
+  hasAppConnection,
   type HandoffMode,
 } from './utils/createReportIncrementalHandoff';
+import { captureForDictation, registerDictationCapture } from './utils/dictationCapture';
 import { isCreateReportConfigured } from './utils/isCreateReportConfigured';
 import { useCreateReportDictationStore } from './stores/useCreateReportDictationStore';
 import { currentDictationTarget } from './Toolbar/FindingMicWrapper';
@@ -270,15 +272,32 @@ const commandsModule = ({
       }
       const target = currentDictationTarget();
       if (target) {
+        // The slice the note is about goes along, unless it already has (CreateReport#252).
+        if (!dictation.kept) {
+          captureForDictation();
+        }
         dictation.toggle(target);
       }
     },
 
-    generateReport: async () => {
+    /**
+     * `auto`: the capture that goes along with a dictation (CreateReport#252).
+     * It only ever uses the main window's channel, never opens a tab, and says
+     * nothing when there is nothing to do (already attached, the limit
+     * reached, no window): the dictation is what the radiologist asked for.
+     */
+    generateReport: async ({ auto = false }: { auto?: boolean } = {}) => {
       const { viewportGridService, uiNotificationService } = servicesManager.services;
 
       // Get CreateReport configuration FIRST (before any async operations)
       const config = (window as any).config?.createReport;
+
+      if (auto && (!config?.baseUrl || !canSendMore() || !hasAppConnection())) {
+        return;
+      }
+      if (auto && !shouldUseAppChannel(config.handoffMode || 'auto')) {
+        return;
+      }
 
       if (!config || !config.baseUrl) {
         console.error('CreateReport config missing:', {
@@ -384,6 +403,9 @@ const commandsModule = ({
           ? `${dicomContext.dicomRef.sopInstanceUid}#${dicomContext.dicomRef.frameNumber ?? 1}`
           : undefined;
         if (imageKey && useCreateReportFindingsStore.getState().hasImage(finding.id, imageKey)) {
+          if (auto) {
+            return;
+          }
           uiNotificationService.show({
             title: 'Generate Report',
             message: `This image is already attached to ${findingLabel(finding)}.`,
@@ -410,7 +432,9 @@ const commandsModule = ({
           useCreateReportFindingsStore.getState().registerImage(finding.id, imageKey);
           uiNotificationService.show({
             title: 'Generate Report',
-            message: `Image ${result.imageNumber}/${maxImages} → ${findingLabel(finding)}`,
+            message: auto
+              ? `Image ${result.imageNumber}/${maxImages} → ${findingLabel(finding)}, with your dictation`
+              : `Image ${result.imageNumber}/${maxImages} → ${findingLabel(finding)}`,
             type: 'success',
             duration: 2000,
           });
@@ -969,6 +993,9 @@ const commandsModule = ({
       setTimeout(() => actions.scrollActiveThumbnailIntoView(), 0);
     },
   };
+
+  // The capture a new dictation asks for (CreateReport#252).
+  registerDictationCapture(() => void actions.generateReport({ auto: true }));
 
   const definitions = {
     multimonitor: actions.multimonitor,

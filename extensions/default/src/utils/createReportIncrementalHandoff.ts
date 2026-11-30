@@ -26,6 +26,7 @@
 
 import {
   buildCreateReportMessage,
+  parseCreateReportImages,
   parseNoteResult,
   type CreateReportAddNoteMessage,
   type CreateReportImagePayload,
@@ -131,6 +132,21 @@ export const initAppHandshake = (allowedAppOrigins: string[]): void => {
       const result = parseNoteResult(event.data);
       if (result) {
         noteResultListeners.forEach(listener => listener(result));
+      }
+      return;
+    }
+    // What each finding holds now (CreateReport#364): sent after a key image
+    // or a finding was deleted, moved or merged there, and after each
+    // handshake — from the window that said hello, and from no one else.
+    if (event.data?.type === 'CR_IMAGES') {
+      if (!appOrigin || event.origin !== appOrigin || event.source !== appWindow) {
+        return;
+      }
+      const images = parseCreateReportImages(event.data);
+      if (images) {
+        useCreateReportFindingsStore
+          .getState()
+          .applyCreateReportImages(images.studyInstanceUid, images.findings, images.overview);
       }
       return;
     }

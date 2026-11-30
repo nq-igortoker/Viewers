@@ -207,3 +207,46 @@ export const parseNoteResult = (data: unknown): CreateReportNoteResult | null =>
   }
   return null;
 };
+
+// ============================================================================
+// CR_IMAGES (CreateReport#364)
+// ============================================================================
+
+/** What CreateReport says each finding of a study holds now (CreateReport#364). */
+export interface CreateReportImages {
+  studyInstanceUid: string;
+  /** By this viewer's finding id: the image keys (`sopInstanceUid#frame`) attached to it. */
+  findings: Record<string, string[]>;
+  /** The study's overview's. */
+  overview: string[];
+}
+
+const isKeyList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(item => typeof item === 'string');
+
+/** A `CR_IMAGES` as it arrived, or null when it is not a well-formed one. */
+export const parseCreateReportImages = (message: unknown): CreateReportImages | null => {
+  if (!message || typeof message !== 'object') {
+    return null;
+  }
+  const { type, studyInstanceUid, findings, overview } = message as Record<string, unknown>;
+  if (type !== 'CR_IMAGES' || typeof studyInstanceUid !== 'string' || !studyInstanceUid) {
+    return null;
+  }
+  if (
+    !findings ||
+    typeof findings !== 'object' ||
+    Array.isArray(findings) ||
+    !isKeyList(overview)
+  ) {
+    return null;
+  }
+  const byFinding: Record<string, string[]> = {};
+  for (const [id, keys] of Object.entries(findings as Record<string, unknown>)) {
+    if (!isKeyList(keys)) {
+      return null;
+    }
+    byFinding[id] = keys;
+  }
+  return { studyInstanceUid, findings: byFinding, overview };
+};

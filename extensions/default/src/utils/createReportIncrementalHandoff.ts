@@ -147,6 +147,14 @@ export const initAppHandshake = (allowedAppOrigins: string[]): void => {
         useCreateReportFindingsStore
           .getState()
           .applyCreateReportImages(images.studyInstanceUid, images.findings, images.overview);
+        // Images deleted there give their sends back, or a study that reached
+        // the limit once refused every further one.
+        if (images.studyInstanceUid === currentStudyUid) {
+          const session =
+            useCreateReportFindingsStore.getState().byStudy[images.studyInstanceUid];
+          const held = session?.findings.reduce((sum, f) => sum + f.imageCount, 0) ?? imageCount;
+          imageCount = Math.min(imageCount, held);
+        }
       }
       return;
     }
@@ -186,11 +194,19 @@ export const initAppHandshake = (allowedAppOrigins: string[]): void => {
     }
   });
 
-  try {
-    window.opener.postMessage({ type: 'CR_VIEWER_READY' }, '*');
-  } catch (error) {
-    console.warn('Failed to announce viewer to opener:', error);
-  }
+  const announce = () => {
+    const target = appWindow && !appWindow.closed ? appWindow : window.opener;
+    try {
+      target?.postMessage({ type: 'CR_VIEWER_READY' }, '*');
+    } catch (error) {
+      console.warn('Failed to announce viewer to opener:', error);
+    }
+  };
+  announce();
+  // And each time the radiologist comes back to this window: the app window may
+  // have been reloaded meanwhile and no longer know this viewer, so it could
+  // not say which images it holds (CreateReport#364).
+  window.addEventListener('focus', announce);
 };
 
 /** True when the direct channel to the CreateReport main window is usable. */

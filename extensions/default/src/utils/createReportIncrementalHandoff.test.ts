@@ -185,3 +185,97 @@ describe('initAppHandshake — notes (CreateReport#182/#183)', () => {
     jest.useRealTimers();
   });
 });
+
+describe('after the app window reloaded or images were deleted there (CreateReport#364)', () => {
+  function fresh() {
+    let handoff: HandoffModule;
+    let storeModule: StoreModule;
+    jest.isolateModules(() => {
+      handoff = jest.requireActual('./createReportIncrementalHandoff');
+      storeModule = jest.requireActual('../stores/useCreateReportFindingsStore');
+    });
+    return { h: handoff!, store: storeModule!.useCreateReportFindingsStore };
+  }
+  function fromApp(
+    data: Record<string, unknown>,
+    source: { postMessage: jest.Mock; closed: boolean }
+  ) {
+    const event = new MessageEvent('message', { data, origin: ALLOWED_ORIGIN });
+    Object.defineProperty(event, 'source', { value: source });
+    window.dispatchEvent(event);
+  }
+
+  it('announces itself again when its window is used again', () => {
+    const { h } = fresh();
+    h.initAppHandshake([ALLOWED_ORIGIN]);
+    const app = { postMessage: jest.fn(), closed: false };
+    fromApp({ type: 'CR_HELLO', notes: true }, app);
+    expect(app.postMessage).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event('focus'));
+    expect(app.postMessage).toHaveBeenCalledWith({ type: 'CR_VIEWER_READY' }, '*');
+  });
+
+  it('announces itself to the window that opened it while none has answered yet', () => {
+    const { h } = fresh();
+    h.initAppHandshake([ALLOWED_ORIGIN]);
+    const opener = window.opener as unknown as { postMessage: jest.Mock };
+    opener.postMessage.mockClear();
+    window.dispatchEvent(new Event('focus'));
+    expect(opener.postMessage).toHaveBeenCalledWith({ type: 'CR_VIEWER_READY' }, '*');
+  });
+
+  it('can send again after images were deleted, past the limit of sends', async () => {
+    const { h, store } = fresh();
+    h.initAppHandshake([ALLOWED_ORIGIN]);
+    const app = { postMessage: jest.fn(), closed: false };
+    fromApp({ type: 'CR_HELLO' }, app);
+    store.getState().startStudy('1.2.3');
+    const finding = store.getState().findings[0];
+    const send = () =>
+      h.sendViewportImage(
+        'https://unused.example',
+        {
+          arrayBuffer: new ArrayBuffer(1),
+          fileName: 'a.png',
+          mimeType: 'image/png',
+          dicomRef: { studyInstanceUid: '1.2.3' },
+        } as never,
+        'window'
+      );
+    for (let i = 0; i < h.getMaxImages(); i++) {
+      expect((await send()).success).toBe(true);
+    }
+    expect((await send()).success).toBe(false);
+    fromApp(
+      {
+        type: 'CR_IMAGES',
+        studyInstanceUid: '1.2.3',
+        findings: { [finding.id]: ['a#1', 'b#1'] },
+        overview: [],
+      },
+      app
+    );
+    expect(h.getImageCount()).toBe(2);
+    expect((await send()).success).toBe(true);
+  });
+
+  it('leaves the count alone for a study it is not sending', async () => {
+    const { h, store } = fresh();
+    h.initAppHandshake([ALLOWED_ORIGIN]);
+    const app = { postMessage: jest.fn(), closed: false };
+    fromApp({ type: 'CR_HELLO' }, app);
+    store.getState().startStudy('1.2.3');
+    await h.sendViewportImage(
+      'https://unused.example',
+      {
+        arrayBuffer: new ArrayBuffer(1),
+        fileName: 'a.png',
+        mimeType: 'image/png',
+        dicomRef: { studyInstanceUid: '1.2.3' },
+      } as never,
+      'window'
+    );
+    fromApp({ type: 'CR_IMAGES', studyInstanceUid: '9.9.9', findings: {}, overview: [] }, app);
+    expect(h.getImageCount()).toBe(1);
+  });
+});

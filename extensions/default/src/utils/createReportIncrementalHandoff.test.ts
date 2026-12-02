@@ -279,3 +279,34 @@ describe('after the app window reloaded or images were deleted there (CreateRepo
     expect(h.getImageCount()).toBe(1);
   });
 });
+
+describe('use of the viewer keeps the app signed in (CreateReport#269)', () => {
+  // An origin of its own: the modules of the tests above still listen on this window.
+  const ONLY_HERE = 'https://only-here.example';
+
+  it('tells the app at most once a minute, and only once it has answered', () => {
+    jest.useFakeTimers();
+    let handoff: HandoffModule;
+    jest.isolateModules(() => {
+      handoff = jest.requireActual('./createReportIncrementalHandoff');
+    });
+    handoff!.initAppHandshake([ONLY_HERE]);
+    const app = { postMessage: jest.fn(), closed: false };
+    window.dispatchEvent(new Event('wheel'));
+    const event = new MessageEvent('message', {
+      data: { type: 'CR_HELLO' },
+      origin: ONLY_HERE,
+    });
+    Object.defineProperty(event, 'source', { value: app });
+    window.dispatchEvent(event);
+    const told = () => app.postMessage.mock.calls.filter(c => c[0].type === 'CR_VIEWER_ACTIVE');
+    window.dispatchEvent(new Event('wheel'));
+    window.dispatchEvent(new Event('pointerdown'));
+    window.dispatchEvent(new Event('keydown'));
+    expect(told()).toEqual([[{ type: 'CR_VIEWER_ACTIVE' }, ONLY_HERE]]);
+    jest.advanceTimersByTime(61_000);
+    window.dispatchEvent(new Event('wheel'));
+    expect(told()).toHaveLength(2);
+    jest.useRealTimers();
+  });
+});

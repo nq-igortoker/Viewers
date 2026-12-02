@@ -63,6 +63,8 @@ export type HandoffMode = 'auto' | 'window' | 'tab';
 // ============================================================================
 
 const MAX_IMAGES = 10;
+/** How often the app is told at most that this viewer is in use (CreateReport#269). */
+const ACTIVE_EVERY_MS = 60_000;
 
 let crWindow: Window | null = null;
 let crReady = false;
@@ -150,8 +152,7 @@ export const initAppHandshake = (allowedAppOrigins: string[]): void => {
         // Images deleted there give their sends back, or a study that reached
         // the limit once refused every further one.
         if (images.studyInstanceUid === currentStudyUid) {
-          const session =
-            useCreateReportFindingsStore.getState().byStudy[images.studyInstanceUid];
+          const session = useCreateReportFindingsStore.getState().byStudy[images.studyInstanceUid];
           const held = session?.findings.reduce((sum, f) => sum + f.imageCount, 0) ?? imageCount;
           imageCount = Math.min(imageCount, held);
         }
@@ -207,6 +208,26 @@ export const initAppHandshake = (allowedAppOrigins: string[]): void => {
   // have been reloaded meanwhile and no longer know this viewer, so it could
   // not say which images it holds (CreateReport#364).
   window.addEventListener('focus', announce);
+
+  // Reading here is using CreateReport, whose sign-in otherwise ends after its
+  // idle limit (CreateReport#269): said at most once a minute, to the window
+  // that answered. An app that does not know the message ignores it.
+  let lastActive = -Infinity;
+  const active = () => {
+    if (!hasAppConnection() || Date.now() - lastActive < ACTIVE_EVERY_MS) {
+      return;
+    }
+    lastActive = Date.now();
+    try {
+      appWindow!.postMessage({ type: 'CR_VIEWER_ACTIVE' }, appOrigin!);
+    } catch (_error) {
+      // Gone meanwhile: nobody is signed in there.
+    }
+  };
+  // Captured: the viewport tools stop some of these from bubbling.
+  for (const name of ['pointerdown', 'wheel', 'keydown', 'touchstart']) {
+    window.addEventListener(name, active, { capture: true, passive: true });
+  }
 };
 
 /** True when the direct channel to the CreateReport main window is usable. */

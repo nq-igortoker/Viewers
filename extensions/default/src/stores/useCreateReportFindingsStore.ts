@@ -34,6 +34,12 @@ export interface Finding extends FindingRef {
    * it has a number of its own there and is never renumbered here.
    */
   noted?: boolean;
+  /**
+   * CreateReport has heard of it: an image of it reached CreateReport once
+   * (CreateReport#364). Its number is CreateReport's from then on, even after
+   * every image of it was deleted there and `imageCount` went back to 0.
+   */
+  known?: boolean;
 }
 
 /**
@@ -110,6 +116,21 @@ export interface CreateReportFindingsState {
   registerImage: (id: string, imageKey?: string) => void;
   /** Whether this exact image is already attached to that finding. */
   hasImage: (id: string, imageKey: string) => boolean;
+  /**
+   * Replaces what each finding of a study holds with what CreateReport says
+   * it holds now (CreateReport#364, `CR_IMAGES`): the duplicate guard only
+   * ever grew, so an image deleted there, or a finding deleted or merged,
+   * kept being refused here as "already attached", and the counts stayed as
+   * they were. `findings` by this viewer's finding ids, `overview` for the
+   * study's overview; a finding not listed holds nothing any more. An image
+   * captured in the last `IN_FLIGHT_MS` is kept even when not listed: it may
+   * still be on its way to CreateReport.
+   */
+  applyCreateReportImages: (
+    studyInstanceUid: string,
+    findings: Record<string, string[]>,
+    overview: string[]
+  ) => void;
   /**
    * Records that a note dictated for a finding was saved in CreateReport
    * (CreateReport#183). Names the study, not the active one: the answer can
@@ -195,6 +216,18 @@ const PENDING_STUDY = '';
 const EMPTY_SESSION: StudySession = { findings: [], activeFindingId: null, nextLesionNumber: 1 };
 
 /**
+ * How long an image captured here counts as on its way to CreateReport
+ * (CreateReport#364): a `CR_IMAGES` sent before it was stored does not list
+ * it, and must not make a second press of R send it twice. CreateReport
+ * stores every image it has received before it sends `CR_IMAGES`, so this
+ * covers only an image still between the windows: short, so an image deleted
+ * right after its capture can be sent again.
+ */
+export const IN_FLIGHT_MS = 1_500;
+/** When each image was registered, by `${findingId} ${imageKey}`. */
+const registeredAt = new Map<string, number>();
+
+/**
  * Applies a finding number CreateReport sent (CreateReport#140) to a
  * session, renumbering whichever lesions have not been captured yet.
  *
@@ -214,7 +247,7 @@ const applyFindingNumber = (session: StudySession, base: number): StudySession =
   let next = base;
   const findings = session.findings.map(f => {
     // Captured or dictated for: CreateReport knows it, with a number of its own.
-    if (f.kind !== 'lesion' || f.imageCount > 0 || f.noted) {
+    if (f.kind !== 'lesion' || f.imageCount > 0 || f.noted || f.known) {
       return f;
     }
     const renumbered = { ...f, index: next };
@@ -339,6 +372,9 @@ export const useCreateReportFindingsStore = create<CreateReportFindingsState>()(
 
       registerImage: (id: string, imageKey?: string) => {
         const key = activeKey(get());
+        if (imageKey) {
+          registeredAt.set(`${id} ${imageKey}`, Date.now());
+        }
         set(
           current =>
             commit(current, key, {
@@ -349,6 +385,7 @@ export const useCreateReportFindingsStore = create<CreateReportFindingsState>()(
                       ...f,
                       imageCount: f.imageCount + 1,
                       imageKeys: imageKey ? [...f.imageKeys, imageKey] : f.imageKeys,
+                      known: true,
                     }
                   : f
               ),
@@ -381,6 +418,37 @@ export const useCreateReportFindingsStore = create<CreateReportFindingsState>()(
         const state = get();
         const finding = sessionOf(state, activeKey(state)).findings.find(f => f.id === id);
         return !!finding && finding.imageKeys.includes(imageKey);
+      },
+
+      applyCreateReportImages: (studyInstanceUid, listed, overview) => {
+        // A study this session has no findings for has nothing to correct.
+        if (!(studyInstanceUid in get().byStudy)) {
+          return;
+        }
+        const now = Date.now();
+        const inFlight = (f: Finding, imageKey: string) =>
+          now - (registeredAt.get(`${f.id} ${imageKey}`) ?? -Infinity) < IN_FLIGHT_MS;
+        set(
+          current =>
+            commit(current, studyInstanceUid, {
+              ...sessionOf(current, studyInstanceUid),
+              findings: sessionOf(current, studyInstanceUid).findings.map(f => {
+                const there = f.kind === 'overview' ? overview : (listed[f.id] ?? []);
+                const keys = [
+                  ...there,
+                  ...f.imageKeys.filter(k => !there.includes(k) && inFlight(f, k)),
+                ];
+                return {
+                  ...f,
+                  imageKeys: keys,
+                  imageCount: keys.length,
+                  known: f.known || f.imageCount > 0 || f.id in listed,
+                };
+              }),
+            }),
+          false,
+          'createReportFindings/applyCreateReportImages'
+        );
       },
 
       setBaseFindingNumber: (studyInstanceUid: string, nextFindingNumber: number) => {
@@ -486,6 +554,7 @@ export const useCreateReportFindingsStore = create<CreateReportFindingsState>()(
       },
 
       resetSession: () => {
+        registeredAt.clear();
         set(
           {
             byStudy: {},

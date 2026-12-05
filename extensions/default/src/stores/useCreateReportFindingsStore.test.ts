@@ -505,3 +505,74 @@ describe('numbering continues from the app (CreateReport#140)', () => {
     expect(store().createLesion().index).toBe(12);
   });
 });
+
+describe('applyCreateReportImages (CreateReport#364)', () => {
+  const UID = '1.2.3';
+  const startWithImage = () => {
+    store().startStudy(UID);
+    const finding = store().ensureFirstFinding();
+    store().registerImage(finding.id, 'sop-1#1');
+    return finding;
+  };
+  const later = (ms: number) => jest.spyOn(Date, 'now').mockReturnValue(Date.now() + ms);
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('lets an image deleted in CreateReport be sent again, and counts what is left', () => {
+    const finding = startWithImage();
+    later(60_000);
+
+    store().applyCreateReportImages(UID, { [finding.id]: [] }, []);
+
+    expect(store().hasImage(finding.id, 'sop-1#1')).toBe(false);
+    expect(store().findings.find(f => f.id === finding.id)?.imageCount).toBe(0);
+  });
+
+  it('empties a finding CreateReport no longer lists (deleted there)', () => {
+    const finding = startWithImage();
+    later(60_000);
+
+    store().applyCreateReportImages(UID, {}, []);
+
+    expect(store().hasImage(finding.id, 'sop-1#1')).toBe(false);
+  });
+
+  it('keeps an image captured a moment ago, which may still be on its way', () => {
+    const finding = startWithImage();
+
+    store().applyCreateReportImages(UID, { [finding.id]: [] }, []);
+
+    expect(store().hasImage(finding.id, 'sop-1#1')).toBe(true);
+  });
+
+  it('takes the images CreateReport lists, the overview by its own list', () => {
+    store().startStudy(UID);
+    const finding = store().ensureFirstFinding();
+    const overview = store().ensureOverview();
+
+    store().applyCreateReportImages(UID, { [finding.id]: ['a#1', 'b#2'] }, ['c#1']);
+
+    expect(store().findings.find(f => f.id === finding.id)?.imageCount).toBe(2);
+    expect(store().hasImage(finding.id, 'b#2')).toBe(true);
+    expect(store().hasImage(overview.id, 'c#1')).toBe(true);
+  });
+
+  it("keeps a finding's number once CreateReport knew it, even with its images gone", () => {
+    const finding = startWithImage();
+    later(60_000);
+    store().applyCreateReportImages(UID, {}, []);
+
+    store().setBaseFindingNumber(UID, 7);
+
+    expect(store().findings.find(f => f.id === finding.id)?.index).toBe(1);
+  });
+
+  it('ignores a study this session has not seen', () => {
+    startWithImage();
+    const before = store().byStudy;
+
+    store().applyCreateReportImages('9.9.9', {}, []);
+
+    expect(store().byStudy).toBe(before);
+  });
+});

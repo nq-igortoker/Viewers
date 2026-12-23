@@ -113,9 +113,14 @@ export interface CreateReportFindingsState {
   /** Activates an existing finding. Unknown ids are ignored. */
   setActiveFinding: (id: string) => void;
   /** Records that a key image was captured against a finding. */
-  registerImage: (id: string, imageKey?: string) => void;
-  /** Whether this exact image is already attached to that finding. */
-  hasImage: (id: string, imageKey: string) => boolean;
+  registerImage: (id: string, imageKey?: string, studyInstanceUid?: string) => void;
+  /**
+   * Whether this exact image is already attached to that finding. Like
+   * `registerImage`, of the study named, or the active one: an image that waits
+   * for its dictation goes after the radiologist may have clicked into another
+   * viewport (CreateReport#427).
+   */
+  hasImage: (id: string, imageKey: string, studyInstanceUid?: string) => boolean;
   /**
    * Replaces what each finding of a study holds with what CreateReport says
    * it holds now (CreateReport#364, `CR_IMAGES`): the duplicate guard only
@@ -370,8 +375,8 @@ export const useCreateReportFindingsStore = create<CreateReportFindingsState>()(
         );
       },
 
-      registerImage: (id: string, imageKey?: string) => {
-        const key = activeKey(get());
+      registerImage: (id: string, imageKey?: string, studyInstanceUid?: string) => {
+        const key = studyInstanceUid ?? activeKey(get());
         if (imageKey) {
           registeredAt.set(`${id} ${imageKey}`, Date.now());
         }
@@ -414,9 +419,11 @@ export const useCreateReportFindingsStore = create<CreateReportFindingsState>()(
         );
       },
 
-      hasImage: (id: string, imageKey: string) => {
+      hasImage: (id: string, imageKey: string, studyInstanceUid?: string) => {
         const state = get();
-        const finding = sessionOf(state, activeKey(state)).findings.find(f => f.id === id);
+        const finding = sessionOf(state, studyInstanceUid ?? activeKey(state)).findings.find(
+          f => f.id === id
+        );
         return !!finding && finding.imageKeys.includes(imageKey);
       },
 

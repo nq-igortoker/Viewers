@@ -414,4 +414,15 @@ describe('the slice taken along (CreateReport#427)', () => {
     expect(onSaved).toHaveBeenCalledTimes(1);
     expect(onDropped).not.toHaveBeenCalled();
   });
+
+  it('is dropped when the recorder cannot be made', async () => {
+    store().configure({
+      createRecorder: () => {
+        throw new Error('no recorder');
+      },
+    });
+    store().toggle(target);
+    await flush();
+    expect(onDropped).toHaveBeenCalledTimes(1);
+  });
 });

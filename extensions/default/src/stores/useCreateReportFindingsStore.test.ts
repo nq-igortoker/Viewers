@@ -295,7 +295,7 @@ describe('two studies on screen at once', () => {
   const CURRENT = '1.2.840.113619.2.55.current';
   const PRIOR = '1.2.840.113619.2.55.prior';
 
-  it('keeps the first study\'s findings when another study becomes active', () => {
+  it("keeps the first study's findings when another study becomes active", () => {
     store().startStudy(CURRENT);
     const lesion = store().createLesion();
 
@@ -352,7 +352,7 @@ describe('two studies on screen at once', () => {
     expect(store().createLesion().index).toBe(2);
   });
 
-  it('gives the prior study its own overview rather than the current one\'s', () => {
+  it("gives the prior study its own overview rather than the current one's", () => {
     store().startStudy(CURRENT);
     const currentOverview = store().ensureOverview();
 
@@ -574,5 +574,25 @@ describe('applyCreateReportImages (CreateReport#364)', () => {
     store().applyCreateReportImages('9.9.9', {}, []);
 
     expect(store().byStudy).toBe(before);
+  });
+});
+
+describe('an image sent after another study was clicked (CreateReport#427)', () => {
+  it('is recorded for the study it was taken from, and found there', () => {
+    store().startStudy('1.1');
+    const finding = store().createLesion();
+    store().startStudy('2.2');
+    const other = store().activeFindingId;
+
+    store().registerImage(finding.id, 'a#1', '1.1');
+
+    expect(store().hasImage(finding.id, 'a#1', '1.1')).toBe(true);
+    expect(store().hasImage(finding.id, 'a#1')).toBe(false);
+    // The chip stays on the study the radiologist is looking at.
+    expect(store().activeFindingId).toBe(other);
+    expect(store().findings.every(f => f.imageCount === 0)).toBe(true);
+
+    store().startStudy('1.1');
+    expect(store().findings.find(f => f.id === finding.id)?.imageCount).toBe(1);
   });
 });

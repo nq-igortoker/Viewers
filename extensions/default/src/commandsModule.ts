@@ -290,7 +290,8 @@ const commandsModule = ({
      * nothing when there is nothing to do (already attached, the limit
      * reached, no window): the dictation is what the radiologist asked for.
      * It takes the image now and returns what sends it, for when the note is
-     * saved (CreateReport#427).
+     * saved (CreateReport#427); a failure of that is told, since the note is
+     * then there without its image.
      */
     generateReport: async ({ auto = false }: { auto?: boolean } = {}): Promise<HeldCapture> => {
       const { viewportGridService, uiNotificationService } = servicesManager.services;
@@ -375,14 +376,6 @@ const commandsModule = ({
         // CreateReport — best effort, the send degrades gracefully without it
         const dicomContext = getViewportDicomContext(servicesManager, activeViewportId);
 
-        console.log('Sending image to CreateReport:', {
-          baseUrl: config.baseUrl,
-          fileName: imagePayload.fileName,
-          mimeType: imagePayload.mimeType,
-          size: imagePayload.arrayBuffer.byteLength,
-          studyInstanceUid: dicomContext?.dicomRef?.studyInstanceUid,
-        });
-
         // CreateReport#26: the image is filed under whichever finding the chip
         // has active, so several views of one finding need no interaction here.
         // The chip normally adopts the study as soon as it is displayed; this
@@ -422,14 +415,22 @@ const commandsModule = ({
         }
 
         const send = async () => {
-          // Captured with the button while the dictation was running.
+          // Captured with the button while the dictation was running. The study is named: another
+          // one may be active by the time the note is saved.
           if (
             auto &&
             imageKey &&
-            useCreateReportFindingsStore.getState().hasImage(finding.id, imageKey)
+            useCreateReportFindingsStore.getState().hasImage(finding.id, imageKey, studyInstanceUid)
           ) {
             return;
           }
+          console.log('Sending image to CreateReport:', {
+            baseUrl: config.baseUrl,
+            fileName: imagePayload.fileName,
+            mimeType: imagePayload.mimeType,
+            size: imagePayload.arrayBuffer.byteLength,
+            studyInstanceUid: dicomContext?.dicomRef?.studyInstanceUid,
+          });
           // Send the image via postMessage
           const result = await sendViewportImage(
             config.baseUrl,
@@ -444,7 +445,9 @@ const commandsModule = ({
 
           if (result.success) {
             const maxImages = getMaxImages();
-            useCreateReportFindingsStore.getState().registerImage(finding.id, imageKey);
+            useCreateReportFindingsStore
+              .getState()
+              .registerImage(finding.id, imageKey, studyInstanceUid);
             uiNotificationService.show({
               title: 'Generate Report',
               message: auto

@@ -46,6 +46,7 @@ let sent: { clientNoteId: string; finding: unknown; dicomRef: unknown }[] = [];
 let connected = true;
 let appThere = true;
 let onSaved: jest.Mock;
+let onDropped: jest.Mock;
 let reconnect: jest.Mock;
 let ids = 0;
 
@@ -74,6 +75,7 @@ beforeEach(() => {
   appThere = true;
   ids = 0;
   onSaved = jest.fn();
+  onDropped = jest.fn();
   reconnect = jest.fn(() => Promise.resolve(true));
   useCreateReportDictationStore.setState({
     status: 'idle',
@@ -99,6 +101,7 @@ beforeEach(() => {
     newId: () => `note-${++ids}`,
     now: () => clock,
     onSaved,
+    onDropped,
   });
 });
 
@@ -377,5 +380,38 @@ describe('a finding with a note keeps its number (CreateReport#183)', () => {
     useCreateReportFindingsStore.getState().setBaseFindingNumber('9.9.9', 4);
     const after = useCreateReportFindingsStore.getState().findings.find(f => f.id === first.id);
     expect(after?.index).toBe(first.index);
+  });
+});
+
+describe('the slice taken along (CreateReport#427)', () => {
+  it('is dropped with a discarded dictation, and only then', async () => {
+    connected = false;
+    await record(3000);
+    expect(store().status).toBe('undelivered');
+    expect(onDropped).not.toHaveBeenCalled();
+    store().discard();
+    expect(onDropped).toHaveBeenCalledTimes(1);
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it('is dropped with a click that recorded nothing', async () => {
+    await record(100);
+    expect(store().status).toBe('idle');
+    expect(onDropped).toHaveBeenCalledTimes(1);
+  });
+
+  it('is dropped when the microphone is refused', async () => {
+    store().configure({ getUserMedia: () => Promise.reject(new Error('no')) });
+    store().toggle(target);
+    await flush();
+    expect(store().micError).toBe('unavailable');
+    expect(onDropped).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes with a saved note', async () => {
+    await record(3000);
+    store().receive({ clientNoteId: store().kept!.clientNoteId, status: 'saved', note: 'x' });
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onDropped).not.toHaveBeenCalled();
   });
 });

@@ -15,6 +15,7 @@ import {
   sendNoteToApp,
 } from './utils/createReportIncrementalHandoff';
 import { useCreateReportDictationStore } from './stores/useCreateReportDictationStore';
+import { dropHeldCapture, sendHeldCapture } from './utils/dictationCapture';
 import { useCreateReportFindingsStore } from './stores/useCreateReportFindingsStore';
 
 const metadataProvider = classes.MetadataProvider;
@@ -49,8 +50,12 @@ export default function init({
         isConnected: hasNotesConnection,
         isAppThere: hasAppConnection,
         reconnect: () => reconnectToApp(createReportConfig.baseUrl),
-        onSaved: (studyInstanceUid, findingId) =>
-          useCreateReportFindingsStore.getState().registerNote(studyInstanceUid, findingId),
+        onSaved: (studyInstanceUid, findingId) => {
+          useCreateReportFindingsStore.getState().registerNote(studyInstanceUid, findingId);
+          // The slice the note is about goes once the note is there (CreateReport#427).
+          void sendHeldCapture();
+        },
+        onDropped: dropHeldCapture,
       });
       onNoteResult(result => useCreateReportDictationStore.getState().receive(result));
     } catch (error) {

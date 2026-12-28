@@ -26,6 +26,7 @@
 
 import {
   buildCreateReportMessage,
+  parseCreateReportImages,
   parseNoteResult,
   type CreateReportAddNoteMessage,
   type CreateReportImagePayload,
@@ -62,6 +63,8 @@ export type HandoffMode = 'auto' | 'window' | 'tab';
 // ============================================================================
 
 const MAX_IMAGES = 10;
+/** How often the app is told at most that this viewer is in use (CreateReport#269). */
+const ACTIVE_EVERY_MS = 60_000;
 
 let crWindow: Window | null = null;
 let crReady = false;
@@ -134,6 +137,28 @@ export const initAppHandshake = (allowedAppOrigins: string[]): void => {
       }
       return;
     }
+    // What each finding holds now (CreateReport#364): sent after a key image
+    // or a finding was deleted, moved or merged there, and after each
+    // handshake — from the window that said hello, and from no one else.
+    if (event.data?.type === 'CR_IMAGES') {
+      if (!appOrigin || event.origin !== appOrigin || event.source !== appWindow) {
+        return;
+      }
+      const images = parseCreateReportImages(event.data);
+      if (images) {
+        useCreateReportFindingsStore
+          .getState()
+          .applyCreateReportImages(images.studyInstanceUid, images.findings, images.overview);
+        // Images deleted there give their sends back, or a study that reached
+        // the limit once refused every further one.
+        if (images.studyInstanceUid === currentStudyUid) {
+          const session = useCreateReportFindingsStore.getState().byStudy[images.studyInstanceUid];
+          const held = session?.findings.reduce((sum, f) => sum + f.imageCount, 0) ?? imageCount;
+          imageCount = Math.min(imageCount, held);
+        }
+      }
+      return;
+    }
     if (event.data?.type !== 'CR_HELLO') {
       return;
     }
@@ -170,10 +195,38 @@ export const initAppHandshake = (allowedAppOrigins: string[]): void => {
     }
   });
 
-  try {
-    window.opener.postMessage({ type: 'CR_VIEWER_READY' }, '*');
-  } catch (error) {
-    console.warn('Failed to announce viewer to opener:', error);
+  const announce = () => {
+    const target = appWindow && !appWindow.closed ? appWindow : window.opener;
+    try {
+      target?.postMessage({ type: 'CR_VIEWER_READY' }, '*');
+    } catch (error) {
+      console.warn('Failed to announce viewer to opener:', error);
+    }
+  };
+  announce();
+  // And each time the radiologist comes back to this window: the app window may
+  // have been reloaded meanwhile and no longer know this viewer, so it could
+  // not say which images it holds (CreateReport#364).
+  window.addEventListener('focus', announce);
+
+  // Reading here is using CreateReport, whose sign-in otherwise ends after its
+  // idle limit (CreateReport#269): said at most once a minute, to the window
+  // that answered. An app that does not know the message ignores it.
+  let lastActive = -Infinity;
+  const active = () => {
+    if (!hasAppConnection() || Date.now() - lastActive < ACTIVE_EVERY_MS) {
+      return;
+    }
+    lastActive = Date.now();
+    try {
+      appWindow!.postMessage({ type: 'CR_VIEWER_ACTIVE' }, appOrigin!);
+    } catch (_error) {
+      // Gone meanwhile: nobody is signed in there.
+    }
+  };
+  // Captured: the viewport tools stop some of these from bubbling.
+  for (const name of ['pointerdown', 'wheel', 'keydown', 'touchstart']) {
+    window.addEventListener(name, active, { capture: true, passive: true });
   }
 };
 

@@ -34,8 +34,14 @@ import {
   isMobileDevice,
   shouldUseAppChannel,
   canDictate,
+  hasAppConnection,
   type HandoffMode,
 } from './utils/createReportIncrementalHandoff';
+import {
+  captureForDictation,
+  registerDictationCapture,
+  type HeldCapture,
+} from './utils/dictationCapture';
 import { isCreateReportConfigured } from './utils/isCreateReportConfigured';
 import { useCreateReportDictationStore } from './stores/useCreateReportDictationStore';
 import { currentDictationTarget } from './Toolbar/FindingMicWrapper';
@@ -270,15 +276,35 @@ const commandsModule = ({
       }
       const target = currentDictationTarget();
       if (target) {
+        // The slice the note is about goes along, unless it already has (CreateReport#252).
+        if (!dictation.kept) {
+          captureForDictation();
+        }
         dictation.toggle(target);
       }
     },
 
-    generateReport: async () => {
+    /**
+     * `auto`: the capture that goes along with a dictation (CreateReport#252).
+     * It only ever uses the main window's channel, never opens a tab, and says
+     * nothing when there is nothing to do (already attached, the limit
+     * reached, no window): the dictation is what the radiologist asked for.
+     * It takes the image now and returns what sends it, for when the note is
+     * saved (CreateReport#427); a failure of that is told, since the note is
+     * then there without its image.
+     */
+    generateReport: async ({ auto = false }: { auto?: boolean } = {}): Promise<HeldCapture> => {
       const { viewportGridService, uiNotificationService } = servicesManager.services;
 
       // Get CreateReport configuration FIRST (before any async operations)
       const config = (window as any).config?.createReport;
+
+      if (auto && (!config?.baseUrl || !canSendMore() || !hasAppConnection())) {
+        return null;
+      }
+      if (auto && !shouldUseAppChannel(config.handoffMode || 'auto')) {
+        return null;
+      }
 
       if (!config || !config.baseUrl) {
         console.error('CreateReport config missing:', {
@@ -292,7 +318,7 @@ const commandsModule = ({
           type: 'error',
           duration: 5000,
         });
-        return;
+        return null;
       }
 
       // Check if we've reached the image limit BEFORE opening tab
@@ -304,7 +330,7 @@ const commandsModule = ({
           type: 'warning',
           duration: 5000,
         });
-        return;
+        return null;
       }
 
       // Get the active viewport ID
@@ -317,7 +343,7 @@ const commandsModule = ({
           type: 'error',
           duration: 3000,
         });
-        return;
+        return null;
       }
 
       // Channel policy (CreateReport#97/#99): main-window channel on desktop,
@@ -338,7 +364,7 @@ const commandsModule = ({
             type: 'error',
             duration: 5000,
           });
-          return;
+          return null;
         }
       }
 
@@ -349,14 +375,6 @@ const commandsModule = ({
         // DICOM context (UIDs + curated meta) for case attribution in
         // CreateReport — best effort, the send degrades gracefully without it
         const dicomContext = getViewportDicomContext(servicesManager, activeViewportId);
-
-        console.log('Sending image to CreateReport:', {
-          baseUrl: config.baseUrl,
-          fileName: imagePayload.fileName,
-          mimeType: imagePayload.mimeType,
-          size: imagePayload.arrayBuffer.byteLength,
-          studyInstanceUid: dicomContext?.dicomRef?.studyInstanceUid,
-        });
 
         // CreateReport#26: the image is filed under whichever finding the chip
         // has active, so several views of one finding need no interaction here.
@@ -384,44 +402,74 @@ const commandsModule = ({
           ? `${dicomContext.dicomRef.sopInstanceUid}#${dicomContext.dicomRef.frameNumber ?? 1}`
           : undefined;
         if (imageKey && useCreateReportFindingsStore.getState().hasImage(finding.id, imageKey)) {
+          if (auto) {
+            return null;
+          }
           uiNotificationService.show({
             title: 'Generate Report',
             message: `This image is already attached to ${findingLabel(finding)}.`,
             type: 'info',
             duration: 3000,
           });
-          return;
+          return null;
         }
 
-        // Send the image via postMessage
-        const result = await sendViewportImage(
-          config.baseUrl,
-          {
-            ...imagePayload,
-            dicomRef: dicomContext?.dicomRef,
-            meta: dicomContext?.meta,
-            finding,
-          },
-          handoffMode
-        );
+        const send = async () => {
+          // Captured with the button while the dictation was running. The study is named: another
+          // one may be active by the time the note is saved.
+          if (
+            auto &&
+            imageKey &&
+            useCreateReportFindingsStore.getState().hasImage(finding.id, imageKey, studyInstanceUid)
+          ) {
+            return;
+          }
+          console.log('Sending image to CreateReport:', {
+            baseUrl: config.baseUrl,
+            fileName: imagePayload.fileName,
+            mimeType: imagePayload.mimeType,
+            size: imagePayload.arrayBuffer.byteLength,
+            studyInstanceUid: dicomContext?.dicomRef?.studyInstanceUid,
+          });
+          // Send the image via postMessage
+          const result = await sendViewportImage(
+            config.baseUrl,
+            {
+              ...imagePayload,
+              dicomRef: dicomContext?.dicomRef,
+              meta: dicomContext?.meta,
+              finding,
+            },
+            handoffMode
+          );
 
-        if (result.success) {
-          const maxImages = getMaxImages();
-          useCreateReportFindingsStore.getState().registerImage(finding.id, imageKey);
-          uiNotificationService.show({
-            title: 'Generate Report',
-            message: `Image ${result.imageNumber}/${maxImages} → ${findingLabel(finding)}`,
-            type: 'success',
-            duration: 2000,
-          });
-        } else {
-          uiNotificationService.show({
-            title: 'Generate Report',
-            message: result.error || 'Failed to send image. Please try again.',
-            type: 'error',
-            duration: 5000,
-          });
+          if (result.success) {
+            const maxImages = getMaxImages();
+            useCreateReportFindingsStore
+              .getState()
+              .registerImage(finding.id, imageKey, studyInstanceUid);
+            uiNotificationService.show({
+              title: 'Generate Report',
+              message: auto
+                ? `Image ${result.imageNumber}/${maxImages} → ${findingLabel(finding)}, with your dictation`
+                : `Image ${result.imageNumber}/${maxImages} → ${findingLabel(finding)}`,
+              type: 'success',
+              duration: 2000,
+            });
+          } else {
+            uiNotificationService.show({
+              title: 'Generate Report',
+              message: result.error || 'Failed to send image. Please try again.',
+              type: 'error',
+              duration: 5000,
+            });
+          }
+        };
+        if (auto) {
+          return send;
         }
+        await send();
+        return null;
       } catch (error) {
         console.error('Generate Report error:', error);
         uiNotificationService.show({
@@ -430,6 +478,7 @@ const commandsModule = ({
           type: 'error',
           duration: 5000,
         });
+        return null;
       }
     },
 
@@ -969,6 +1018,9 @@ const commandsModule = ({
       setTimeout(() => actions.scrollActiveThumbnailIntoView(), 0);
     },
   };
+
+  // The capture a new dictation asks for (CreateReport#252).
+  registerDictationCapture(() => actions.generateReport({ auto: true }));
 
   const definitions = {
     multimonitor: actions.multimonitor,

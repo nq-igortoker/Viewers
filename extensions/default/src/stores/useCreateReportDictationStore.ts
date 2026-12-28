@@ -109,6 +109,8 @@ export interface DictationDeps {
   now: () => number;
   /** Tells the findings store the note was saved for this finding. */
   onSaved: (studyInstanceUid: string, findingId: string) => void;
+  /** The dictation came to nothing: discarded, only a click, or no microphone (CreateReport#427). */
+  onDropped: () => void;
 }
 
 export interface DictationState {
@@ -171,6 +173,7 @@ let deps: DictationDeps = {
   newId: defaultId,
   now: () => Date.now(),
   onSaved: () => {},
+  onDropped: () => {},
 };
 
 // The recording in progress — not state anybody renders.
@@ -256,6 +259,7 @@ export const useCreateReportDictationStore = create<DictationState>()((set, get)
     chunks = [];
     // A click, not a dictation: nothing to send, nothing to say.
     if (durationMs < DICTATION_MIN_MS || audio.size === 0 || !recordedFor) {
+      deps.onDropped();
       set({ status: 'idle', elapsedMs: 0 });
       return;
     }
@@ -288,6 +292,7 @@ export const useCreateReportDictationStore = create<DictationState>()((set, get)
       granted = await deps.getUserMedia();
     } catch (error) {
       target = null;
+      deps.onDropped();
       if (cancelStart) {
         // Called off before the browser answered: no message about it.
         set({ status: 'idle' });
@@ -300,6 +305,7 @@ export const useCreateReportDictationStore = create<DictationState>()((set, get)
       return;
     }
     if (cancelStart) {
+      deps.onDropped();
       granted.getTracks().forEach(track => track.stop());
       target = null;
       set({ status: 'idle' });
@@ -309,6 +315,7 @@ export const useCreateReportDictationStore = create<DictationState>()((set, get)
     try {
       made = deps.createRecorder(granted);
     } catch (_error) {
+      deps.onDropped();
       granted.getTracks().forEach(track => track.stop());
       target = null;
       set({ status: 'idle', micError: 'unavailable' });
@@ -324,6 +331,7 @@ export const useCreateReportDictationStore = create<DictationState>()((set, get)
     };
     made.onstop = onStop(made);
     made.onerror = () => {
+      deps.onDropped();
       releaseMicrophone();
       chunks = [];
       set({ status: 'idle', elapsedMs: 0, micError: 'unavailable' });
@@ -433,6 +441,7 @@ export const useCreateReportDictationStore = create<DictationState>()((set, get)
         return;
       }
       clearAnswerTimer();
+      deps.onDropped();
       set({ kept: null, status: 'idle', reason: null });
     },
 

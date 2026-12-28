@@ -17,6 +17,7 @@ import {
   onAppConnectionChange,
 } from '../utils/createReportIncrementalHandoff';
 import { isCreateReportConfigured } from '../utils/isCreateReportConfigured';
+import { captureForDictation } from '../utils/dictationCapture';
 
 /**
  * The mic next to the finding chip (CreateReport#183): dictates a note for the
@@ -37,6 +38,28 @@ const MENU = '#041c49';
 const RED = '#ef4444';
 const GREEN = '#34d399';
 const AMBER = '#fbbf24';
+/** The viewer's own highlight: what makes the ready mic stand out in the toolbar (CreateReport#252). */
+const ACCENT = '#5acce6';
+
+/**
+ * The first-use hint under the mic (CreateReport#252: radiologists did not
+ * notice it). Shown once per browser, until Got it or the first dictation.
+ */
+const HINT_KEY = 'createReport.micHintSeen';
+const hintSeen = (): boolean => {
+  try {
+    return window.localStorage.getItem(HINT_KEY) === '1';
+  } catch {
+    return true; // Storage blocked: better no hint than one on every load.
+  }
+};
+const markHintSeen = (): void => {
+  try {
+    window.localStorage.setItem(HINT_KEY, '1');
+  } catch {
+    // Not remembered: it shows again next time.
+  }
+};
 
 export const micShortcutLabel = (): string =>
   typeof navigator !== 'undefined' &&
@@ -313,6 +336,22 @@ export default function FindingMicWrapper({ disabled }: { disabled?: boolean }) 
   useAppConnection();
   const anchorRef = useRef<HTMLSpanElement | null>(null);
   const [showUndelivered, setShowUndelivered] = useState(true);
+  const [showHint, setShowHint] = useState(() => !hintSeen());
+  const hintDone = useRef(!showHint);
+  // Got it, or a first dictation: understood, not shown again in this browser.
+  const closeHint = useCallback(() => {
+    hintDone.current = true;
+    markHintSeen();
+    setShowHint(false);
+  }, []);
+  // A click on the images or Escape only puts it away for now: the
+  // radiologist was busy, not done with it, so it comes back next time.
+  const hideHint = useCallback(() => setShowHint(false), []);
+  useEffect(() => {
+    if (status === 'recording' && !hintDone.current) {
+      closeHint();
+    }
+  }, [status, closeHint]);
 
   // A new failure opens its popover again.
   useEffect(() => {
@@ -338,6 +377,11 @@ export default function FindingMicWrapper({ disabled }: { disabled?: boolean }) 
     }
     const target = currentDictationTarget();
     if (target) {
+      // A new recording takes the slice it is about along, unless it already
+      // went (CreateReport#252); pressing again to stop captures nothing.
+      if ((state.status === 'idle' || state.status === 'saved') && !state.kept) {
+        captureForDictation();
+      }
       toggle(target);
     }
   }, [toggle]);
@@ -361,8 +405,24 @@ export default function FindingMicWrapper({ disabled }: { disabled?: boolean }) 
   const unavailable = !canDictate() && !busy;
   const off = unavailable || !studyInstanceUid || (disabled && !busy);
 
-  let content: React.ReactNode = <MicIcon />;
-  let style = btnStyle();
+  // Ready, it says what it does: an icon alone in the toolbar went unnoticed (CreateReport#252).
+  let content: React.ReactNode = off ? (
+    <MicIcon />
+  ) : (
+    <>
+      <MicIcon />
+      <span>Dictate</span>
+    </>
+  );
+  let style = off
+    ? btnStyle()
+    : btnStyle({
+        borderColor: ACCENT,
+        color: ACCENT,
+        background: 'rgba(90,204,230,0.12)',
+        fontWeight: 600,
+        padding: '0 10px',
+      });
   let label = `Dictate a note for ${findingName}`;
   let after: React.ReactNode = null;
   if (status === 'recording') {
@@ -443,6 +503,33 @@ export default function FindingMicWrapper({ disabled }: { disabled?: boolean }) 
         <TooltipContent side="bottom">{tooltip}</TooltipContent>
       </Tooltip>
       {after}
+
+      {showHint && !off && status === 'idle' && !readBack && !micError && (
+        <MicPopover
+          anchor={anchorRef.current}
+          onClose={hideHint}
+          label="Dictate in the viewer"
+        >
+          <h6 style={popTitle}>
+            <MicIcon />
+            Dictate without leaving the images
+          </h6>
+          <p style={{ margin: 0, lineHeight: 1.5 }}>
+            Press <b>Dictate</b> or <b>{shortcut}</b> and speak your note for the finding in the
+            chip ({findingName}). The slice you are looking at goes to CreateReport with it. Press
+            again to stop.
+          </p>
+          <div style={popActs}>
+            <button
+              type="button"
+              style={popBtn}
+              onClick={closeHint}
+            >
+              Got it
+            </button>
+          </div>
+        </MicPopover>
+      )}
 
       {status === 'undelivered' && kept && showUndelivered && (
         <MicPopover

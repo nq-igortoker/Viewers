@@ -295,7 +295,7 @@ describe('two studies on screen at once', () => {
   const CURRENT = '1.2.840.113619.2.55.current';
   const PRIOR = '1.2.840.113619.2.55.prior';
 
-  it('keeps the first study\'s findings when another study becomes active', () => {
+  it("keeps the first study's findings when another study becomes active", () => {
     store().startStudy(CURRENT);
     const lesion = store().createLesion();
 
@@ -352,7 +352,7 @@ describe('two studies on screen at once', () => {
     expect(store().createLesion().index).toBe(2);
   });
 
-  it('gives the prior study its own overview rather than the current one\'s', () => {
+  it("gives the prior study its own overview rather than the current one's", () => {
     store().startStudy(CURRENT);
     const currentOverview = store().ensureOverview();
 
@@ -503,5 +503,96 @@ describe('numbering continues from the app (CreateReport#140)', () => {
     expect(store().findings.find(f => f.id === first.id)?.index).toBe(10);
     expect(store().findings.find(f => f.id === second.id)?.index).toBe(11);
     expect(store().createLesion().index).toBe(12);
+  });
+});
+
+describe('applyCreateReportImages (CreateReport#364)', () => {
+  const UID = '1.2.3';
+  const startWithImage = () => {
+    store().startStudy(UID);
+    const finding = store().ensureFirstFinding();
+    store().registerImage(finding.id, 'sop-1#1');
+    return finding;
+  };
+  const later = (ms: number) => jest.spyOn(Date, 'now').mockReturnValue(Date.now() + ms);
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('lets an image deleted in CreateReport be sent again, and counts what is left', () => {
+    const finding = startWithImage();
+    later(60_000);
+
+    store().applyCreateReportImages(UID, { [finding.id]: [] }, []);
+
+    expect(store().hasImage(finding.id, 'sop-1#1')).toBe(false);
+    expect(store().findings.find(f => f.id === finding.id)?.imageCount).toBe(0);
+  });
+
+  it('empties a finding CreateReport no longer lists (deleted there)', () => {
+    const finding = startWithImage();
+    later(60_000);
+
+    store().applyCreateReportImages(UID, {}, []);
+
+    expect(store().hasImage(finding.id, 'sop-1#1')).toBe(false);
+  });
+
+  it('keeps an image captured a moment ago, which may still be on its way', () => {
+    const finding = startWithImage();
+
+    store().applyCreateReportImages(UID, { [finding.id]: [] }, []);
+
+    expect(store().hasImage(finding.id, 'sop-1#1')).toBe(true);
+  });
+
+  it('takes the images CreateReport lists, the overview by its own list', () => {
+    store().startStudy(UID);
+    const finding = store().ensureFirstFinding();
+    const overview = store().ensureOverview();
+
+    store().applyCreateReportImages(UID, { [finding.id]: ['a#1', 'b#2'] }, ['c#1']);
+
+    expect(store().findings.find(f => f.id === finding.id)?.imageCount).toBe(2);
+    expect(store().hasImage(finding.id, 'b#2')).toBe(true);
+    expect(store().hasImage(overview.id, 'c#1')).toBe(true);
+  });
+
+  it("keeps a finding's number once CreateReport knew it, even with its images gone", () => {
+    const finding = startWithImage();
+    later(60_000);
+    store().applyCreateReportImages(UID, {}, []);
+
+    store().setBaseFindingNumber(UID, 7);
+
+    expect(store().findings.find(f => f.id === finding.id)?.index).toBe(1);
+  });
+
+  it('ignores a study this session has not seen', () => {
+    startWithImage();
+    const before = store().byStudy;
+
+    store().applyCreateReportImages('9.9.9', {}, []);
+
+    expect(store().byStudy).toBe(before);
+  });
+});
+
+describe('an image sent after another study was clicked (CreateReport#427)', () => {
+  it('is recorded for the study it was taken from, and found there', () => {
+    store().startStudy('1.1');
+    const finding = store().createLesion();
+    store().startStudy('2.2');
+    const other = store().activeFindingId;
+
+    store().registerImage(finding.id, 'a#1', '1.1');
+
+    expect(store().hasImage(finding.id, 'a#1', '1.1')).toBe(true);
+    expect(store().hasImage(finding.id, 'a#1')).toBe(false);
+    // The chip stays on the study the radiologist is looking at.
+    expect(store().activeFindingId).toBe(other);
+    expect(store().findings.every(f => f.imageCount === 0)).toBe(true);
+
+    store().startStudy('1.1');
+    expect(store().findings.find(f => f.id === finding.id)?.imageCount).toBe(1);
   });
 });

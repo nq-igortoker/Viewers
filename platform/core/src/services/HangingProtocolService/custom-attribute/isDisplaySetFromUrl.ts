@@ -41,6 +41,13 @@ function sopInstanceLocation(displaySets) {
   const index = displaySet.instances.findIndex(instance =>
     initialSOPInstanceUID.includes(instance.SOPInstanceUID)
   );
+  // CreateReport#458: a frame of a multi-frame instance, which is a display set of its own.
+  const frame = Number(getSplitParam('initialframenumber')?.[0]);
+  if (index === 0 && displaySet.instances.length === 1 && frame > 1) {
+    return frame <= Number(displaySet.instances[0].NumberOfFrames)
+      ? { index: frame - 1 }
+      : { index };
+  }
   // Need to return in the initial position specified format.
   return index === -1 ? undefined : { index };
 }

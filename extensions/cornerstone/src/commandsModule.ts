@@ -51,6 +51,7 @@ import { getUpdatedViewportsForSegmentation } from './utils/hydrationUtils';
 import { SegmentationRepresentations } from '@cornerstonejs/tools/enums';
 import { isMeasurementWithinViewport } from './utils/isMeasurementWithinViewport';
 import { getCenterExtent } from './utils/getCenterExtent';
+import { showInstance, type InstanceReference } from './utils/showInstance';
 import { EasingFunctionEnum } from './utils/transitions';
 import { createSegmentationForViewport } from './utils/createSegmentationForViewport';
 import { utilities as segmentationUtilities } from '@cornerstonejs/tools/segmentation';
@@ -205,6 +206,12 @@ function commandsModule({
   };
 
   const actions = {
+    /** Shows the slice of a CreateReport key image (CreateReport#458). */
+    showInstance: (reference: InstanceReference) =>
+      showInstance(
+        { servicesManager, commandsManager, jumpToSlice: csUtils.jumpToSlice },
+        reference
+      ),
     jumpToMeasurementViewport: ({ annotationUID, measurement }) => {
       cornerstoneTools.annotation.selection.setAnnotationSelected(annotationUID, true);
       const { metadata } = measurement;
@@ -2736,6 +2743,7 @@ function commandsModule({
     endRecordingForAnnotationGroup: actions.endRecordingForAnnotationGroup,
     toggleSegmentLabel: actions.toggleSegmentLabel,
     jumpToMeasurementViewport: actions.jumpToMeasurementViewport,
+    showInstance: actions.showInstance,
     initializeSegmentLabelTool: actions.initializeSegmentLabelTool,
     activateSelectedSegmentationOfType: actions.activateSelectedSegmentationOfType,
     setDynamicCursorSizeForSculptorTool: actions.setDynamicCursorSizeForSculptorTool,

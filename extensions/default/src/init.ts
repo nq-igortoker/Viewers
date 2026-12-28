@@ -11,6 +11,7 @@ import {
   hasAppConnection,
   hasNotesConnection,
   onNoteResult,
+  onShowImage,
   reconnectToApp,
   sendNoteToApp,
 } from './utils/createReportIncrementalHandoff';
@@ -57,6 +58,11 @@ export default function init({
         },
         onDropped: dropHeldCapture,
       });
+      // The slice of a key image, from its card in the report (CreateReport#458).
+      onShowImage(
+        async ({ requestId: _requestId, ...reference }) =>
+          ((await commandsManager.run('showInstance', reference)) as 'shown') ?? 'not-found'
+      );
       onNoteResult(result => useCreateReportDictationStore.getState().receive(result));
     } catch (error) {
       console.warn('CreateReport handshake init failed:', error);

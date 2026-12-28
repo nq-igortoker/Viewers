@@ -28,9 +28,11 @@ import {
   buildCreateReportMessage,
   parseCreateReportImages,
   parseNoteResult,
+  parseShowImage,
   type CreateReportAddNoteMessage,
   type CreateReportImagePayload,
   type CreateReportNoteResult,
+  type CreateReportShowImage,
 } from './buildCreateReportMessage';
 import { useCreateReportFindingsStore } from '../stores/useCreateReportFindingsStore';
 
@@ -87,6 +89,10 @@ let everConnected = false;
 let appTakesNotes = false;
 /** Some main window this session took notes — a kept recording can go back to one. */
 let everTookNotes = false;
+/** Shows a slice the app asks for (CreateReport#458); set once the viewer's services exist. */
+let showImage:
+  | ((image: CreateReportShowImage) => Promise<'shown' | 'other-study' | 'not-found'>)
+  | null = null;
 /** Counts CR_HELLOs, so a reconnect can wait for a fresh one. */
 let helloCount = 0;
 
@@ -134,6 +140,19 @@ export const initAppHandshake = (allowedAppOrigins: string[]): void => {
       const result = parseNoteResult(event.data);
       if (result) {
         noteResultListeners.forEach(listener => listener(result));
+      }
+      return;
+    }
+    // The slice of a key image in the report (CreateReport#458), from the window
+    // that said hello. The app waits only briefly for a first word: without one it
+    // opens the study again on the slice, and what this window holds would be lost.
+    if (event.data?.type === 'CR_SHOW_IMAGE') {
+      if (!appOrigin || event.origin !== appOrigin || event.source !== appWindow) {
+        return;
+      }
+      const image = parseShowImage(event.data);
+      if (image && showImage) {
+        void answerShowImage(image, appWindow!, appOrigin);
       }
       return;
     }
@@ -227,6 +246,35 @@ export const initAppHandshake = (allowedAppOrigins: string[]): void => {
   // Captured: the viewport tools stop some of these from bubbling.
   for (const name of ['pointerdown', 'wheel', 'keydown', 'touchstart']) {
     window.addEventListener(name, active, { capture: true, passive: true });
+  }
+};
+
+/** Who shows a slice the app asks for. */
+export const onShowImage = (show: typeof showImage): void => {
+  showImage = show;
+};
+
+const answerShowImage = async (
+  image: CreateReportShowImage,
+  app: Window,
+  origin: string
+): Promise<void> => {
+  const answer = (status: string) =>
+    app.postMessage({ type: 'CR_SHOW_RESULT', requestId: image.requestId, status }, origin);
+  try {
+    // `other-study` is known at once; anything else may have to wait for a series.
+    const result = showImage!(image);
+    const first = await Promise.race([
+      result,
+      new Promise<null>(resolve => setTimeout(() => resolve(null), 50)),
+    ]);
+    if (first === null) {
+      answer('looking');
+    }
+    answer(await result);
+  } catch (error) {
+    console.warn('CreateReport: the slice could not be shown:', error);
+    answer('not-found');
   }
 };
 

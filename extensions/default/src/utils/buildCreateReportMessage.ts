@@ -250,3 +250,33 @@ export const parseCreateReportImages = (message: unknown): CreateReportImages | 
   }
   return { studyInstanceUid, findings: byFinding, overview };
 };
+
+/** The slice CreateReport asks for (`CR_SHOW_IMAGE`, CreateReport#458). */
+export interface CreateReportShowImage {
+  requestId: string;
+  studyInstanceUid: string;
+  seriesInstanceUid?: string;
+  sopInstanceUid: string;
+  frameNumber?: number;
+}
+
+/** A `CR_SHOW_IMAGE` as it arrived, or null when it is not a well-formed one. */
+export const parseShowImage = (message: unknown): CreateReportShowImage | null => {
+  const { type, requestId, dicomRef } = (message ?? {}) as Record<string, unknown>;
+  const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
+  const ref = (dicomRef ?? {}) as Record<string, unknown>;
+  const id = text(requestId);
+  const studyInstanceUid = text(ref.studyInstanceUid);
+  const sopInstanceUid = text(ref.sopInstanceUid);
+  if (type !== 'CR_SHOW_IMAGE' || !id || !studyInstanceUid || !sopInstanceUid) {
+    return null;
+  }
+  const frame = ref.frameNumber;
+  return {
+    requestId: id,
+    studyInstanceUid,
+    seriesInstanceUid: text(ref.seriesInstanceUid),
+    sopInstanceUid,
+    frameNumber: Number.isInteger(frame) && (frame as number) > 0 ? (frame as number) : undefined,
+  };
+};

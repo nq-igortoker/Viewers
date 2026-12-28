@@ -310,3 +310,70 @@ describe('use of the viewer keeps the app signed in (CreateReport#269)', () => {
     jest.useRealTimers();
   });
 });
+
+describe('CR_SHOW_IMAGE — the slice of a key image (CreateReport#458)', () => {
+  const ref = { studyInstanceUid: '1.2', seriesInstanceUid: '1.2.3', sopInstanceUid: '1.2.3.4' };
+  const connected = (origin: string) => {
+    let h: HandoffModule;
+    jest.isolateModules(() => {
+      h = jest.requireActual('./createReportIncrementalHandoff');
+    });
+    h!.initAppHandshake([origin]);
+    const app = { postMessage: jest.fn(), closed: false };
+    const send = (data: unknown, from = origin, source: unknown = app) => {
+      const event = new MessageEvent('message', { data, origin: from });
+      Object.defineProperty(event, 'source', { value: source });
+      window.dispatchEvent(event);
+    };
+    send({ type: 'CR_HELLO' });
+    const said = () =>
+      app.postMessage.mock.calls.filter(c => c[0].type === 'CR_SHOW_RESULT').map(c => c[0].status);
+    return { h: h!, send, said, app };
+  };
+  const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+  it('answers at once when it can, and says that it is looking when it takes longer', async () => {
+    const { h, send, said, app } = connected('https://show-1.example');
+    const show = jest.fn(async () => 'other-study' as const);
+    h.onShowImage(show);
+    send({ type: 'CR_SHOW_IMAGE', requestId: 'r1', dicomRef: ref });
+    await wait(10);
+    expect(show).toHaveBeenCalledWith({ requestId: 'r1', ...ref, frameNumber: undefined });
+    expect(said()).toEqual(['other-study']);
+    expect(app.postMessage).toHaveBeenLastCalledWith(
+      { type: 'CR_SHOW_RESULT', requestId: 'r1', status: 'other-study' },
+      'https://show-1.example'
+    );
+    h.onShowImage(async () => {
+      await wait(90);
+      return 'shown';
+    });
+    send({ type: 'CR_SHOW_IMAGE', requestId: 'r2', dicomRef: ref });
+    await wait(150);
+    expect(said()).toEqual(['other-study', 'looking', 'shown']);
+  });
+
+  it('listens only to the window that said hello, and to a whole message', async () => {
+    const { h, send, said } = connected('https://show-2.example');
+    const show = jest.fn(async () => 'shown' as const);
+    h.onShowImage(show);
+    const message = { type: 'CR_SHOW_IMAGE', requestId: 'r', dicomRef: ref };
+    send(message, 'https://evil.example');
+    send(message, undefined, { postMessage: jest.fn() });
+    send({ ...message, requestId: undefined });
+    send({ ...message, dicomRef: { studyInstanceUid: '1.2' } });
+    await wait(10);
+    expect(show).not.toHaveBeenCalled();
+    expect(said()).toEqual([]);
+  });
+
+  it('says not-found when showing it fails', async () => {
+    const { h, send, said } = connected('https://show-3.example');
+    h.onShowImage(async () => {
+      throw new Error('no');
+    });
+    send({ type: 'CR_SHOW_IMAGE', requestId: 'r', dicomRef: ref });
+    await wait(10);
+    expect(said()).toEqual(['not-found']);
+  });
+});

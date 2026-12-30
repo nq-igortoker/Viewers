@@ -47,6 +47,7 @@ import { useCreateReportDictationStore } from './stores/useCreateReportDictation
 import { currentDictationTarget } from './Toolbar/FindingMicWrapper';
 import { getViewportDicomContext } from './utils/getViewportDicomContext';
 import { useCreateReportFindingsStore, findingLabel } from './stores/useCreateReportFindingsStore';
+import { drawnOnSlice } from './utils/drawnOnSlice';
 
 export type HangingProtocolParams = {
   protocolId?: string;
@@ -369,12 +370,21 @@ const commandsModule = ({
       }
 
       try {
-        // Export the viewport as PNG (ArrayBuffer for postMessage transfer)
-        const imagePayload = await exportViewportToImagePayload(activeViewportId, 'image/png');
-
         // DICOM context (UIDs + curated meta) for case attribution in
         // CreateReport — best effort, the send degrades gracefully without it
         const dicomContext = getViewportDicomContext(servicesManager, activeViewportId);
+        // Before the export: a line drawn or moved while it runs is not what it shows, and the
+        // measurements are changed in place.
+        const takenAt = Date.now();
+        const drawn = dicomContext?.dicomRef?.sopInstanceUid
+          ? drawnOnSlice(
+              servicesManager.services.measurementService.getMeasurements(),
+              dicomContext.dicomRef.sopInstanceUid,
+              dicomContext.dicomRef.frameNumber
+            )
+          : '';
+        // Export the viewport as PNG (ArrayBuffer for postMessage transfer)
+        const imagePayload = await exportViewportToImagePayload(activeViewportId, 'image/png');
 
         // CreateReport#26: the image is filed under whichever finding the chip
         // has active, so several views of one finding need no interaction here.
@@ -401,7 +411,13 @@ const commandsModule = ({
         const imageKey = dicomContext?.dicomRef?.sopInstanceUid
           ? `${dicomContext.dicomRef.sopInstanceUid}#${dicomContext.dicomRef.frameNumber ?? 1}`
           : undefined;
-        if (imageKey && useCreateReportFindingsStore.getState().hasImage(finding.id, imageKey)) {
+        // The same slice with a measurement added, changed or removed is another image (CreateReport#461).
+        if (
+          imageKey &&
+          useCreateReportFindingsStore
+            .getState()
+            .hasImage(finding.id, imageKey, studyInstanceUid, drawn)
+        ) {
           if (auto) {
             return null;
           }
@@ -416,11 +432,14 @@ const commandsModule = ({
 
         const send = async () => {
           // Captured with the button while the dictation was running. The study is named: another
-          // one may be active by the time the note is saved.
+          // one may be active by the time the note is saved. What was sent since then is newer than
+          // this capture, also with something else drawn on it (CreateReport#461).
+          const { hasImage, hasImageSince } = useCreateReportFindingsStore.getState();
           if (
             auto &&
             imageKey &&
-            useCreateReportFindingsStore.getState().hasImage(finding.id, imageKey, studyInstanceUid)
+            (hasImage(finding.id, imageKey, studyInstanceUid, drawn) ||
+              hasImageSince(finding.id, imageKey, studyInstanceUid, takenAt))
           ) {
             return;
           }
@@ -447,7 +466,7 @@ const commandsModule = ({
             const maxImages = getMaxImages();
             useCreateReportFindingsStore
               .getState()
-              .registerImage(finding.id, imageKey, studyInstanceUid);
+              .registerImage(finding.id, imageKey, studyInstanceUid, drawn);
             uiNotificationService.show({
               title: 'Generate Report',
               message: auto

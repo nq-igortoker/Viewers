@@ -112,15 +112,23 @@ export interface CreateReportFindingsState {
   ensureFirstFinding: () => Finding;
   /** Activates an existing finding. Unknown ids are ignored. */
   setActiveFinding: (id: string) => void;
-  /** Records that a key image was captured against a finding. */
-  registerImage: (id: string, imageKey?: string, studyInstanceUid?: string) => void;
+  /** Records that a key image was captured against a finding, and what was drawn on it (`drawnOnSlice`). */
+  registerImage: (id: string, imageKey?: string, studyInstanceUid?: string, drawn?: string) => void;
   /**
    * Whether this exact image is already attached to that finding. Like
    * `registerImage`, of the study named, or the active one: an image that waits
    * for its dictation goes after the radiologist may have clicked into another
-   * viewport (CreateReport#427).
+   * viewport (CreateReport#427). With something else drawn on it than when it
+   * was last sent, it is another image (CreateReport#461).
    */
-  hasImage: (id: string, imageKey: string, studyInstanceUid?: string) => boolean;
+  hasImage: (id: string, imageKey: string, studyInstanceUid?: string, drawn?: string) => boolean;
+  /** Whether this instance is attached to a finding and was last sent at `since` or later. */
+  hasImageSince: (
+    id: string,
+    imageKey: string,
+    studyInstanceUid: string | undefined,
+    since: number
+  ) => boolean;
   /**
    * Replaces what each finding of a study holds with what CreateReport says
    * it holds now (CreateReport#364, `CR_IMAGES`): the duplicate guard only
@@ -231,6 +239,12 @@ const EMPTY_SESSION: StudySession = { findings: [], activeFindingId: null, nextL
 export const IN_FLIGHT_MS = 1_500;
 /** When each image was registered, by `${findingId} ${imageKey}`. */
 const registeredAt = new Map<string, number>();
+/**
+ * What was drawn on each image when it was last sent, by the same key (CreateReport#461). Kept apart from
+ * `imageKeys`, which `CR_IMAGES` replaces with slices alone. An image this session did not send counts as
+ * one with nothing drawn: after a reload of the viewer nothing is drawn on it here either.
+ */
+const drawnWhenSent = new Map<string, string>();
 
 /**
  * Applies a finding number CreateReport sent (CreateReport#140) to a
@@ -375,10 +389,11 @@ export const useCreateReportFindingsStore = create<CreateReportFindingsState>()(
         );
       },
 
-      registerImage: (id: string, imageKey?: string, studyInstanceUid?: string) => {
+      registerImage: (id: string, imageKey?: string, studyInstanceUid?: string, drawn = '') => {
         const key = studyInstanceUid ?? activeKey(get());
         if (imageKey) {
           registeredAt.set(`${id} ${imageKey}`, Date.now());
+          drawnWhenSent.set(`${id} ${imageKey}`, drawn);
         }
         set(
           current =>
@@ -419,12 +434,27 @@ export const useCreateReportFindingsStore = create<CreateReportFindingsState>()(
         );
       },
 
-      hasImage: (id: string, imageKey: string, studyInstanceUid?: string) => {
+      hasImage: (id: string, imageKey: string, studyInstanceUid?: string, drawn = '') => {
         const state = get();
         const finding = sessionOf(state, studyInstanceUid ?? activeKey(state)).findings.find(
           f => f.id === id
         );
-        return !!finding && finding.imageKeys.includes(imageKey);
+        return (
+          !!finding &&
+          finding.imageKeys.includes(imageKey) &&
+          (drawnWhenSent.get(`${id} ${imageKey}`) ?? '') === drawn
+        );
+      },
+
+      hasImageSince: (id, imageKey, studyInstanceUid, since) => {
+        const state = get();
+        const finding = sessionOf(state, studyInstanceUid ?? activeKey(state)).findings.find(
+          f => f.id === id
+        );
+        return (
+          !!finding?.imageKeys.includes(imageKey) &&
+          (registeredAt.get(`${id} ${imageKey}`) ?? -Infinity) >= since
+        );
       },
 
       applyCreateReportImages: (studyInstanceUid, listed, overview) => {
@@ -562,6 +592,7 @@ export const useCreateReportFindingsStore = create<CreateReportFindingsState>()(
 
       resetSession: () => {
         registeredAt.clear();
+        drawnWhenSent.clear();
         set(
           {
             byStudy: {},

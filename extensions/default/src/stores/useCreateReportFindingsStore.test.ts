@@ -1,4 +1,8 @@
-import { useCreateReportFindingsStore, findingLabel } from './useCreateReportFindingsStore';
+import {
+  IN_FLIGHT_MS,
+  useCreateReportFindingsStore,
+  findingLabel,
+} from './useCreateReportFindingsStore';
 
 const store = () => useCreateReportFindingsStore.getState();
 
@@ -594,5 +598,54 @@ describe('an image sent after another study was clicked (CreateReport#427)', () 
 
     store().startStudy('1.1');
     expect(store().findings.find(f => f.id === finding.id)?.imageCount).toBe(1);
+  });
+});
+
+describe('a slice sent again with a measurement on it (CreateReport#461)', () => {
+  const UID = '1.2.3';
+
+  it('is another image when what is drawn changed, and the same one when not', () => {
+    store().startStudy(UID);
+    const finding = store().ensureFirstFinding();
+    const has = (drawn?: string) => store().hasImage(finding.id, 'a#1', UID, drawn);
+    store().registerImage(finding.id, 'a#1', UID);
+    expect(has()).toBe(true);
+    expect(has('line')).toBe(false);
+
+    store().registerImage(finding.id, 'a#1', UID, 'line');
+    expect(has('line')).toBe(true);
+    expect(has('longer line')).toBe(false);
+    // Taken off again: the slice without it is not what was sent last.
+    expect(has()).toBe(false);
+  });
+
+  it('holds after CreateReport has sent what it has, which names slices alone', () => {
+    store().startStudy(UID);
+    const finding = store().ensureFirstFinding();
+    store().registerImage(finding.id, 'a#1', UID, 'line');
+    store().applyCreateReportImages(UID, { [finding.id]: ['a#1', 'b#1'] }, []);
+    expect(store().hasImage(finding.id, 'a#1', UID, 'line')).toBe(true);
+    expect(store().hasImage(finding.id, 'a#1', UID, 'other')).toBe(false);
+    // Not sent by this session: one with nothing drawn is refused, one with a line goes.
+    expect(store().hasImage(finding.id, 'b#1', UID)).toBe(true);
+    expect(store().hasImage(finding.id, 'b#1', UID, 'line')).toBe(false);
+  });
+
+  it('knows a slice sent after a dictation captured it, whatever is drawn', () => {
+    jest.useFakeTimers();
+    store().startStudy(UID);
+    const finding = store().ensureFirstFinding();
+    store().registerImage(finding.id, 'a#1', UID);
+    jest.advanceTimersByTime(10);
+    const captured = Date.now();
+    expect(store().hasImageSince(finding.id, 'a#1', UID, captured)).toBe(false);
+    jest.advanceTimersByTime(10);
+    store().registerImage(finding.id, 'a#1', UID, 'line');
+    expect(store().hasImageSince(finding.id, 'a#1', UID, captured)).toBe(true);
+    // Deleted in CreateReport since: the capture goes.
+    jest.advanceTimersByTime(IN_FLIGHT_MS);
+    store().applyCreateReportImages(UID, { [finding.id]: [] }, []);
+    expect(store().hasImageSince(finding.id, 'a#1', UID, captured)).toBe(false);
+    jest.useRealTimers();
   });
 });

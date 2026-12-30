@@ -3,10 +3,20 @@ interface Drawn {
   uid: string;
   SOPInstanceUID?: string;
   frameNumber?: number;
+  referencedImageId?: string;
   label?: string;
   isVisible?: boolean;
   points?: ArrayLike<number>[];
 }
+
+/**
+ * The frame as `getViewportDicomContext` reads it, from the image: an ordinary multi-frame file's
+ * measurements all name frame 1.
+ */
+const frameOf = ({ referencedImageId, frameNumber }: Drawn): number => {
+  const inImageId = referencedImageId?.match(/\/frames\/(\d+)$/);
+  return inImageId ? parseInt(inImageId[1], 10) : (frameNumber ?? 1);
+};
 
 /**
  * What is drawn on a slice, as text to compare (CreateReport#461): it changes when a measurement there
@@ -21,9 +31,7 @@ export const drawnOnSlice = (
   measurements
     .filter(
       m =>
-        m.SOPInstanceUID === sopInstanceUid &&
-        (m.frameNumber ?? 1) === frameNumber &&
-        m.isVisible !== false
+        m.SOPInstanceUID === sopInstanceUid && frameOf(m) === frameNumber && m.isVisible !== false
     )
     .map(m =>
       JSON.stringify([

@@ -50,4 +50,10 @@ describe('drawnOnSlice (CreateReport#461)', () => {
     // Most files have one frame and name none.
     expect(drawnOnSlice([line({ frameNumber: undefined })], 'sop-1', undefined)).toBe(drawn);
   });
+
+  it('takes the frame from the image, as the capture does', () => {
+    const cine = line({ referencedImageId: 'wadors:/series/1/instances/sop-1/frames/5' });
+    expect(drawnOnSlice([cine], 'sop-1', 5)).toBe(drawn);
+    expect(drawnOnSlice([cine], 'sop-1', 1)).toBe('');
+  });
 });

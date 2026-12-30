@@ -370,14 +370,21 @@ const commandsModule = ({
       }
 
       try {
-        // What is drawn now is what the export shows; a line drawn while it runs is not on it.
-        const measurements = servicesManager.services.measurementService.getMeasurements();
-        // Export the viewport as PNG (ArrayBuffer for postMessage transfer)
-        const imagePayload = await exportViewportToImagePayload(activeViewportId, 'image/png');
-
         // DICOM context (UIDs + curated meta) for case attribution in
         // CreateReport — best effort, the send degrades gracefully without it
         const dicomContext = getViewportDicomContext(servicesManager, activeViewportId);
+        // Before the export: a line drawn or moved while it runs is not what it shows, and the
+        // measurements are changed in place.
+        const takenAt = Date.now();
+        const drawn = dicomContext?.dicomRef?.sopInstanceUid
+          ? drawnOnSlice(
+              servicesManager.services.measurementService.getMeasurements(),
+              dicomContext.dicomRef.sopInstanceUid,
+              dicomContext.dicomRef.frameNumber
+            )
+          : '';
+        // Export the viewport as PNG (ArrayBuffer for postMessage transfer)
+        const imagePayload = await exportViewportToImagePayload(activeViewportId, 'image/png');
 
         // CreateReport#26: the image is filed under whichever finding the chip
         // has active, so several views of one finding need no interaction here.
@@ -405,13 +412,6 @@ const commandsModule = ({
           ? `${dicomContext.dicomRef.sopInstanceUid}#${dicomContext.dicomRef.frameNumber ?? 1}`
           : undefined;
         // The same slice with a measurement added, changed or removed is another image (CreateReport#461).
-        const drawn = imageKey
-          ? drawnOnSlice(
-              measurements,
-              dicomContext.dicomRef.sopInstanceUid,
-              dicomContext.dicomRef.frameNumber
-            )
-          : '';
         if (
           imageKey &&
           useCreateReportFindingsStore
@@ -432,13 +432,14 @@ const commandsModule = ({
 
         const send = async () => {
           // Captured with the button while the dictation was running. The study is named: another
-          // one may be active by the time the note is saved.
+          // one may be active by the time the note is saved. What was sent since then is newer than
+          // this capture, also with something else drawn on it (CreateReport#461).
+          const { hasImage, hasImageSince } = useCreateReportFindingsStore.getState();
           if (
             auto &&
             imageKey &&
-            useCreateReportFindingsStore
-              .getState()
-              .hasImage(finding.id, imageKey, studyInstanceUid, drawn)
+            (hasImage(finding.id, imageKey, studyInstanceUid, drawn) ||
+              hasImageSince(finding.id, imageKey, studyInstanceUid, takenAt))
           ) {
             return;
           }

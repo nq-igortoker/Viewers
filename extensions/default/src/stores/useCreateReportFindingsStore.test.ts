@@ -1,4 +1,4 @@
-import { useCreateReportFindingsStore, findingLabel } from './useCreateReportFindingsStore';
+import { IN_FLIGHT_MS, useCreateReportFindingsStore, findingLabel } from './useCreateReportFindingsStore';
 
 const store = () => useCreateReportFindingsStore.getState();
 
@@ -625,5 +625,23 @@ describe('a slice sent again with a measurement on it (CreateReport#461)', () =>
     // Not sent by this session: one with nothing drawn is refused, one with a line goes.
     expect(store().hasImage(finding.id, 'b#1', UID)).toBe(true);
     expect(store().hasImage(finding.id, 'b#1', UID, 'line')).toBe(false);
+  });
+
+  it('knows a slice sent after a dictation captured it, whatever is drawn', () => {
+    jest.useFakeTimers();
+    store().startStudy(UID);
+    const finding = store().ensureFirstFinding();
+    store().registerImage(finding.id, 'a#1', UID);
+    jest.advanceTimersByTime(10);
+    const captured = Date.now();
+    expect(store().hasImageSince(finding.id, 'a#1', UID, captured)).toBe(false);
+    jest.advanceTimersByTime(10);
+    store().registerImage(finding.id, 'a#1', UID, 'line');
+    expect(store().hasImageSince(finding.id, 'a#1', UID, captured)).toBe(true);
+    // Deleted in CreateReport since: the capture goes.
+    jest.advanceTimersByTime(IN_FLIGHT_MS);
+    store().applyCreateReportImages(UID, { [finding.id]: [] }, []);
+    expect(store().hasImageSince(finding.id, 'a#1', UID, captured)).toBe(false);
+    jest.useRealTimers();
   });
 });

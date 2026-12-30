@@ -122,6 +122,13 @@ export interface CreateReportFindingsState {
    * was last sent, it is another image (CreateReport#461).
    */
   hasImage: (id: string, imageKey: string, studyInstanceUid?: string, drawn?: string) => boolean;
+  /** Whether this instance is attached to a finding and was last sent at `since` or later. */
+  hasImageSince: (
+    id: string,
+    imageKey: string,
+    studyInstanceUid: string | undefined,
+    since: number
+  ) => boolean;
   /**
    * Replaces what each finding of a study holds with what CreateReport says
    * it holds now (CreateReport#364, `CR_IMAGES`): the duplicate guard only
@@ -439,6 +446,17 @@ export const useCreateReportFindingsStore = create<CreateReportFindingsState>()(
         );
       },
 
+      hasImageSince: (id, imageKey, studyInstanceUid, since) => {
+        const state = get();
+        const finding = sessionOf(state, studyInstanceUid ?? activeKey(state)).findings.find(
+          f => f.id === id
+        );
+        return (
+          !!finding?.imageKeys.includes(imageKey) &&
+          (registeredAt.get(`${id} ${imageKey}`) ?? -Infinity) >= since
+        );
+      },
+
       applyCreateReportImages: (studyInstanceUid, listed, overview) => {
         // A study this session has no findings for has nothing to correct.
         if (!(studyInstanceUid in get().byStudy)) {
@@ -574,6 +592,7 @@ export const useCreateReportFindingsStore = create<CreateReportFindingsState>()(
 
       resetSession: () => {
         registeredAt.clear();
+        drawnWhenSent.clear();
         set(
           {
             byStudy: {},

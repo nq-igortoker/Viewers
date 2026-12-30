@@ -1,4 +1,8 @@
-import { IN_FLIGHT_MS, useCreateReportFindingsStore, findingLabel } from './useCreateReportFindingsStore';
+import {
+  IN_FLIGHT_MS,
+  useCreateReportFindingsStore,
+  findingLabel,
+} from './useCreateReportFindingsStore';
 
 const store = () => useCreateReportFindingsStore.getState();
 

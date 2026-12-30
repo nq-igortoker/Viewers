@@ -47,6 +47,7 @@ import { useCreateReportDictationStore } from './stores/useCreateReportDictation
 import { currentDictationTarget } from './Toolbar/FindingMicWrapper';
 import { getViewportDicomContext } from './utils/getViewportDicomContext';
 import { useCreateReportFindingsStore, findingLabel } from './stores/useCreateReportFindingsStore';
+import { drawnOnSlice } from './utils/drawnOnSlice';
 
 export type HangingProtocolParams = {
   protocolId?: string;
@@ -369,6 +370,8 @@ const commandsModule = ({
       }
 
       try {
+        // What is drawn now is what the export shows; a line drawn while it runs is not on it.
+        const measurements = servicesManager.services.measurementService.getMeasurements();
         // Export the viewport as PNG (ArrayBuffer for postMessage transfer)
         const imagePayload = await exportViewportToImagePayload(activeViewportId, 'image/png');
 
@@ -401,7 +404,20 @@ const commandsModule = ({
         const imageKey = dicomContext?.dicomRef?.sopInstanceUid
           ? `${dicomContext.dicomRef.sopInstanceUid}#${dicomContext.dicomRef.frameNumber ?? 1}`
           : undefined;
-        if (imageKey && useCreateReportFindingsStore.getState().hasImage(finding.id, imageKey)) {
+        // The same slice with a measurement added, changed or removed is another image (CreateReport#461).
+        const drawn = imageKey
+          ? drawnOnSlice(
+              measurements,
+              dicomContext.dicomRef.sopInstanceUid,
+              dicomContext.dicomRef.frameNumber
+            )
+          : '';
+        if (
+          imageKey &&
+          useCreateReportFindingsStore
+            .getState()
+            .hasImage(finding.id, imageKey, studyInstanceUid, drawn)
+        ) {
           if (auto) {
             return null;
           }
@@ -420,7 +436,9 @@ const commandsModule = ({
           if (
             auto &&
             imageKey &&
-            useCreateReportFindingsStore.getState().hasImage(finding.id, imageKey, studyInstanceUid)
+            useCreateReportFindingsStore
+              .getState()
+              .hasImage(finding.id, imageKey, studyInstanceUid, drawn)
           ) {
             return;
           }
@@ -447,7 +465,7 @@ const commandsModule = ({
             const maxImages = getMaxImages();
             useCreateReportFindingsStore
               .getState()
-              .registerImage(finding.id, imageKey, studyInstanceUid);
+              .registerImage(finding.id, imageKey, studyInstanceUid, drawn);
             uiNotificationService.show({
               title: 'Generate Report',
               message: auto
